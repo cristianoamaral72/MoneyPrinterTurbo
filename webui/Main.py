@@ -1033,6 +1033,7 @@ with middle_panel:
             ("mimo-tts", "Xiaomi MiMo TTS"),
             ("elevenlabs", "ElevenLabs TTS"),
             ("chatterbox", "Chatterbox TTS"),
+            ("lmnt", "LMNT TTS"),
         ]
 
         # 获取保存的TTS服务器，默认为v1
@@ -1089,6 +1090,19 @@ with middle_panel:
             # 自托管 Chatterbox 服务的预置音色（来自 [chatterbox] voices 配置）
             _sync_chatterbox_config_from_session_state()
             filtered_voices = voice.get_chatterbox_voices()
+        elif selected_tts_server == "lmnt":
+            saved_lmnt_api_key = st.session_state.get(
+                "lmnt_api_key_input",
+                config.lmnt.get("api_key", ""),
+            )
+            if saved_lmnt_api_key:
+                config.lmnt["api_key"] = saved_lmnt_api_key
+            cache_key = f"lmnt_voices_{saved_lmnt_api_key}"
+            if cache_key not in st.session_state:
+                st.session_state[cache_key] = voice.get_lmnt_voices(
+                    saved_lmnt_api_key
+                )
+            filtered_voices = st.session_state[cache_key]
         else:
             # 获取Azure的声音列表
             all_voices = voice.get_all_azure_voices(filter_locals=None)
@@ -1114,6 +1128,9 @@ with middle_panel:
                 if voice.is_chatterbox_voice(v):
                     name = v.split(":", 1)[1] if ":" in v else v
                     return name.replace("-Female", "").replace("-Male", "")
+                if voice.is_lmnt_voice(v):
+                    parts = v.split(":", 2)
+                    return parts[2] if len(parts) >= 3 else v
                 return (
                     v.replace("Female", tr("Female"))
                     .replace("Male", tr("Male"))
@@ -1392,6 +1409,34 @@ with middle_panel:
                 "- Speech Volume is not applied for Chatterbox (the OpenAI "
                 "/audio/speech API has no volume field); use Speech Rate instead"
             )
+
+        # LMNT API key section
+        if selected_tts_server == "lmnt" or (
+            voice_name and voice.is_lmnt_voice(voice_name)
+        ):
+            saved_lmnt_api_key = config.lmnt.get("api_key", "")
+
+            lmnt_api_key = st.text_input(
+                tr("LMNT API Key"),
+                value=saved_lmnt_api_key,
+                type="password",
+                key="lmnt_api_key_input",
+            )
+
+            st.info(
+                "LMNT TTS Settings:\n"
+                "- Get your API key at https://app.lmnt.com/account\n"
+                "- Docs: https://docs.lmnt.com\n"
+                "- Speech Rate/Volume are not applied for LMNT (the synthesize "
+                "endpoint has no speed/volume field)"
+            )
+
+            if lmnt_api_key != saved_lmnt_api_key:
+                for k in list(st.session_state.keys()):
+                    if k.startswith("lmnt_voices_"):
+                        del st.session_state[k]
+
+            config.lmnt["api_key"] = lmnt_api_key
 
         params.voice_volume = st.selectbox(
             tr("Speech Volume"),

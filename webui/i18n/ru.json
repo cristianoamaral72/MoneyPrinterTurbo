@@ -121,6 +121,7 @@
     "MiMo API Key": "API-ключ Xiaomi MiMo [получить](https://platform.xiaomimimo.com/docs/zh-CN/quick-start/first-api-call)",
     "MiMo TTS Settings": "Настройки TTS Xiaomi MiMo",
     "ElevenLabs API Key": "API-ключ ElevenLabs",
+    "LMNT API Key": "API-ключ LMNT",
     "ElevenLabs Model": "Модель ElevenLabs",
     "Chatterbox Base URL": "Базовый URL Chatterbox",
     "Chatterbox API Key": "API-ключ Chatterbox",

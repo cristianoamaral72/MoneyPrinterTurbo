@@ -5,6 +5,8 @@ import socket
 import toml
 from loguru import logger
 
+from app.services import secrets_store
+
 root_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 config_file = f"{root_dir}/config.toml"
 _CONTAINER_CGROUP_MARKERS = ("docker", "containerd", "kubepods", "libpod", "podman")
@@ -147,6 +149,17 @@ def load_config():
     return _config_
 
 
+def _secret_sections() -> dict:
+    return {
+        "app": app,
+        "azure": azure,
+        "siliconflow": siliconflow,
+        "elevenlabs": elevenlabs,
+        "chatterbox": chatterbox,
+        "lmnt": lmnt,
+    }
+
+
 def save_config():
     with open(config_file, "w", encoding="utf-8") as f:
         _cfg["app"] = app
@@ -154,8 +167,14 @@ def save_config():
         _cfg["siliconflow"] = siliconflow
         _cfg["elevenlabs"] = elevenlabs
         _cfg["chatterbox"] = chatterbox
+        _cfg["lmnt"] = lmnt
         _cfg["ui"] = ui
         f.write(toml.dumps(_cfg))
+
+    # Best-effort: also push API keys/credentials to Supabase if configured
+    # (SUPABASE_URL + SUPABASE_SECRET_KEY env vars). Never blocks or fails
+    # saving the local config.toml if Supabase is unreachable.
+    secrets_store.save_from(_secret_sections())
 
 
 _cfg = load_config()
@@ -166,6 +185,23 @@ azure = _cfg.get("azure", {})
 siliconflow = _cfg.get("siliconflow", {})
 elevenlabs = _cfg.get("elevenlabs", {})
 chatterbox = _cfg.get("chatterbox", {})
+lmnt = _cfg.get("lmnt", {})
+
+# Best-effort: overlay API keys/credentials stored in Supabase on top of
+# whatever config.toml has, if SUPABASE_URL + SUPABASE_SECRET_KEY are set in
+# the environment (e.g. via a local .env file). Silently a no-op otherwise,
+# so config.toml alone remains fully functional.
+secrets_store.load_into(
+    {
+        "app": app,
+        "azure": azure,
+        "siliconflow": siliconflow,
+        "elevenlabs": elevenlabs,
+        "chatterbox": chatterbox,
+        "lmnt": lmnt,
+    }
+)
+
 ui = _cfg.get(
     "ui",
     {

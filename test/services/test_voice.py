@@ -952,6 +952,103 @@ class TestElevenLabsVoice(unittest.TestCase):
         self.assertIsNone(result)
 
 
+class TestLmntVoice(unittest.TestCase):
+
+    def test_is_lmnt_voice_true(self):
+        self.assertTrue(vs.is_lmnt_voice("lmnt:leah:Leah"))
+
+    def test_is_lmnt_voice_false_azure(self):
+        self.assertFalse(vs.is_lmnt_voice("zh-CN-XiaoxiaoNeural-Female"))
+
+    def test_is_lmnt_voice_false_elevenlabs(self):
+        self.assertFalse(vs.is_lmnt_voice("elevenlabs:abc123:Adam"))
+
+    def test_is_lmnt_voice_empty(self):
+        self.assertFalse(vs.is_lmnt_voice(""))
+
+    def test_is_lmnt_voice_none(self):
+        self.assertFalse(vs.is_lmnt_voice(None))
+
+    def test_get_lmnt_voices_empty_api_key(self):
+        result = vs.get_lmnt_voices("")
+        self.assertEqual(result, [])
+
+    @patch("app.services.voice.requests.get")
+    def test_get_lmnt_voices_success(self, mock_get):
+        mock_get.return_value.status_code = 200
+        mock_get.return_value.json.return_value = [
+            {"id": "leah", "name": "Leah", "state": "ready"},
+            {"id": "amy", "name": "Amy", "state": "ready"},
+            {"id": "cloning", "name": "Still Training", "state": "training"},
+        ]
+        result = vs.get_lmnt_voices("fake-api-key")
+        self.assertEqual(result, [
+            "lmnt:leah:Leah",
+            "lmnt:amy:Amy",
+        ])
+        mock_get.assert_called_once()
+        call_kwargs = mock_get.call_args
+        self.assertIn("X-API-Key", call_kwargs.kwargs.get("headers", {}))
+
+    @patch("app.services.voice.requests.get")
+    def test_get_lmnt_voices_http_error(self, mock_get):
+        mock_get.return_value.status_code = 401
+        mock_get.return_value.text = "Unauthorized"
+        result = vs.get_lmnt_voices("bad-key")
+        self.assertEqual(result, [])
+
+    @patch("app.services.voice.requests.get")
+    def test_get_lmnt_voices_network_error(self, mock_get):
+        import requests as req_lib
+        mock_get.side_effect = req_lib.exceptions.ConnectionError("timeout")
+        result = vs.get_lmnt_voices("fake-key")
+        self.assertEqual(result, [])
+
+    @patch("app.services.voice.requests.post")
+    @patch("app.services.voice.AudioFileClip")
+    @patch("app.services.voice.config")
+    def test_lmnt_tts_success(self, mock_config, mock_clip_cls, mock_post):
+        mock_config.lmnt.get.return_value = "fake-api-key"
+        mock_post.return_value.status_code = 200
+        mock_post.return_value.content = b"fake-mp3-bytes"
+        mock_clip_cls.return_value.duration = 3.0
+        mock_clip_cls.return_value.close = lambda: None
+
+        with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as f:
+            out_path = f.name
+
+        try:
+            result = vs.lmnt_tts("Hello world", "leah", out_path)
+            self.assertIsNotNone(result)
+            self.assertTrue(hasattr(result, "subs"))
+            self.assertTrue(hasattr(result, "offset"))
+        finally:
+            if os.path.exists(out_path):
+                os.remove(out_path)
+
+    @patch("app.services.voice.config")
+    def test_lmnt_tts_no_api_key(self, mock_config):
+        mock_config.lmnt.get.return_value = ""
+        result = vs.lmnt_tts("Hello", "leah", "/tmp/test.mp3")
+        self.assertIsNone(result)
+
+    @patch("app.services.voice.config")
+    def test_lmnt_tts_empty_text(self, mock_config):
+        mock_config.lmnt.get.return_value = "fake-key"
+        result = vs.lmnt_tts("  ", "leah", "/tmp/test.mp3")
+        self.assertIsNone(result)
+
+    @patch("app.services.voice.requests.post")
+    @patch("app.services.voice.config")
+    def test_lmnt_tts_non_retryable_status(self, mock_config, mock_post):
+        mock_config.lmnt.get.return_value = "fake-api-key"
+        mock_post.return_value.status_code = 401
+        mock_post.return_value.text = "Unauthorized"
+        result = vs.lmnt_tts("Hello", "leah", "/tmp/test.mp3")
+        self.assertIsNone(result)
+        mock_post.assert_called_once()
+
+
 if __name__ == "__main__":
     # python -m unittest test.services.test_voice.TestVoiceService.test_azure_tts_v1
     # python -m unittest test.services.test_voice.TestVoiceService.test_azure_tts_v2

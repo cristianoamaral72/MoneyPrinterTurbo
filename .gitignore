@@ -1,5 +1,7 @@
 .DS_Store
 /config.toml
+/.env
+/.claude/
 /storage/
 /.idea/
 /app/services/__pycache__

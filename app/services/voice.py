@@ -164,6 +164,35 @@ def get_elevenlabs_voices(api_key: str) -> list[str]:
         return []
 
 
+def get_lmnt_voices(api_key: str) -> list[str]:
+    """Fetch the caller's available LMNT voices.
+
+    LMNT (https://lmnt.com, docs: https://docs.lmnt.com) is a hosted TTS API.
+    ``state`` is filtered to "ready" so voices still being cloned/trained don't
+    show up as selectable and fail synthesis.
+    """
+    if not api_key:
+        return []
+    try:
+        url = "https://api.lmnt.com/v1/ai/voice/list"
+        headers = {"X-API-Key": api_key}
+        response = requests.get(url, headers=headers, timeout=10)
+        if response.status_code != 200:
+            logger.warning(
+                f"LMNT voices fetch failed with status {response.status_code}: {response.text}"
+            )
+            return []
+        voices = response.json()
+        return [
+            f"lmnt:{v['id']}:{v['name']}"
+            for v in voices
+            if v.get("id") and v.get("name") and v.get("state", "ready") == "ready"
+        ]
+    except Exception as e:
+        logger.warning(f"LMNT voices fetch failed: {str(e)}")
+        return []
+
+
 def get_chatterbox_voices() -> list[str]:
     """Return the configured Chatterbox voices.
 
@@ -254,6 +283,10 @@ def is_elevenlabs_voice(voice_name: str) -> bool:
 
 def is_chatterbox_voice(voice_name: str) -> bool:
     return (voice_name or "").startswith("chatterbox:")
+
+
+def is_lmnt_voice(voice_name: str) -> bool:
+    return (voice_name or "").startswith("lmnt:")
 
 
 def is_no_voice(voice_name: str | None) -> bool:
@@ -437,6 +470,15 @@ def tts(
             )
         else:
             logger.error(f"Invalid chatterbox voice name format: {voice_name}")
+            return None
+    elif is_lmnt_voice(voice_name):
+        # 格式: lmnt:{voice_id}:{name}
+        parts = voice_name.split(":")
+        if len(parts) >= 2:
+            voice_id = parts[1]
+            return lmnt_tts(text, voice_id, voice_file, voice_rate, voice_volume)
+        else:
+            logger.error(f"Invalid lmnt voice name format: {voice_name}")
             return None
     return azure_tts_v1(text, voice_name, voice_rate, voice_file)
 
@@ -1401,6 +1443,91 @@ def chatterbox_tts(
             )
         except Exception as e:
             logger.error(f"chatterbox tts failed: {str(e)}")
+
+    return None
+
+
+def lmnt_tts(
+    text: str,
+    voice_id: str,
+    voice_file: str,
+    voice_rate: float = 1.0,
+    voice_volume: float = 1.0,
+    model: str = "",
+) -> Union[SubMaker, None]:
+    """Generate speech with the LMNT API (https://lmnt.com, docs: https://docs.lmnt.com).
+
+    The synthesize-speech-bytes endpoint has no speed/volume request field, so
+    voice_rate/voice_volume are accepted for parity with the other TTS
+    providers but not applied — like ElevenLabs, LMNT does not return
+    word-level timestamps either, so the subtitle path falls back to the
+    full-text SubMaker. For tighter subtitle sync set
+    subtitle_provider = "whisper".
+    """
+    text = (text or "").strip()
+    if not text:
+        logger.error("LMNT TTS text is empty")
+        return None
+
+    api_key = config.lmnt.get("api_key", "")
+    if not api_key:
+        logger.error("LMNT API key is not set")
+        return None
+
+    if not model:
+        model = config.lmnt.get("model", "")
+
+    url = "https://api.lmnt.com/v1/ai/speech/bytes"
+    headers = {
+        "X-API-Key": api_key,
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "text": text,
+        "voice": voice_id,
+        "format": "mp3",
+    }
+    if model:
+        payload["model"] = model
+
+    # Errors where retrying will never help (auth/validation failures).
+    _NON_RETRYABLE_CODES = {401, 403, 422}
+
+    for i in range(3):
+        try:
+            logger.info(f"start lmnt tts, voice: {voice_id}, try: {i + 1}")
+            ensure_file_path_exists(voice_file)
+
+            response = requests.post(url, json=payload, headers=headers, timeout=60)
+            if response.status_code != 200:
+                if response.status_code in _NON_RETRYABLE_CODES:
+                    logger.error(
+                        f"LMNT TTS failed (non-retryable) — voice: {voice_id}, "
+                        f"status: {response.status_code}, error: {response.text[:200]}. "
+                        "Please check the LMNT API key or select a different voice."
+                    )
+                    return None
+                logger.error(
+                    f"lmnt tts failed with status {response.status_code}: {response.text[:200]}"
+                )
+                continue
+
+            with open(voice_file, "wb") as f:
+                f.write(response.content)
+
+            audio_clip = AudioFileClip(voice_file)
+            audio_duration = audio_clip.duration
+            audio_clip.close()
+
+            sub_maker = ensure_legacy_submaker_fields(SubMaker())
+            logger.success(f"lmnt tts succeeded: {voice_file}")
+            return populate_legacy_submaker_with_full_text(
+                sub_maker=sub_maker,
+                text=text,
+                audio_duration_seconds=audio_duration,
+            )
+        except Exception as e:
+            logger.error(f"lmnt tts failed: {str(e)}")
 
     return None
 
